@@ -344,6 +344,36 @@ static UIView *DIVBestPill(NSArray<UIView *> *pills, NSInteger mode) {
     return best;
 }
 
+static NSString *DIVParentChain(UIView *v) {
+    NSMutableString *s = [NSMutableString string];
+    UIView *cur = v.superview;
+    NSInteger i = 0;
+    while (cur && i++ < 8) {
+        [s appendFormat:@"\n  ^ %@ %.0fx%.0f", NSStringFromClass(cur.class),
+         CGRectGetWidth(cur.bounds), CGRectGetHeight(cur.bounds)];
+        cur = cur.superview;
+    }
+    return s;
+}
+
+// 命中的容器可能只是岛的「左槽」；往上找到真正的岛容器（类名仍带 SystemAperture、宽度不超过屏宽）
+static UIView *DIVWidenToIsland(UIView *v) {
+    if (!v) return nil;
+    UIView *best = v;
+    UIView *cur = v;
+    CGFloat maxW = v.window ? CGRectGetWidth(v.window.bounds) * 0.95 : 4000.0;
+    NSInteger i = 0;
+    while (cur.superview && i++ < 10) {
+        UIView *p = cur.superview;
+        NSString *cn = NSStringFromClass(p.class);
+        if ([cn rangeOfString:@"SystemAperture"].location == NSNotFound) break;
+        CGFloat w = CGRectGetWidth(p.bounds);
+        if (w > 0 && w < maxW && w >= CGRectGetWidth(best.bounds)) best = p;
+        cur = p;
+    }
+    return best;
+}
+
 static NSString *DIVDumpTree(UIView *root, NSInteger maxDepth) {
     NSMutableString *s = [NSMutableString string];
     NSMutableArray *layer = [NSMutableArray arrayWithObject:root];
@@ -425,7 +455,7 @@ static void DIVAttach(UIView *pill) {
                  backdrop ? NSStringFromClass(backdrop.class) : @"nil",
                  (long)insertIndex, NSStringFromClass(pill.class),
                  CGRectGetWidth(pill.bounds), CGRectGetHeight(pill.bounds),
-                 DIVDumpTree(pill, 4)]);
+                 [NSString stringWithFormat:@"%@%@", DIVDumpTree(pill, 4), DIVParentChain(pill)]]);
     } else if (v.superview != pill) {
         [v removeFromSuperview];
         [pill insertSubview:v atIndex:insertIndex];
@@ -515,6 +545,7 @@ static void DIVTick(void) {
     NSInteger mode = (NSInteger)DIVPrefNum(@"mode", 0.0);
     NSArray<UIView *> *pills = DIVPills();
     UIView *best = DIVBestPill(pills, mode);
+    if (best) best = DIVWidenToIsland(best);
 
     if (!best) {
         if (gWasActive) {
