@@ -1,6 +1,6 @@
 Package: com.minis.div
 Name: 灵动岛视频
-Version: 1.0.10
+Version: 1.0.11
 Architecture: iphoneos-arm64
 Description: 让灵动岛变成视频播放器：录屏、放音乐、倒计时时长出岛时，岛里循环播放你导入的视频当背景
 Maintainer: Minis

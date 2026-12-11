@@ -7,7 +7,7 @@
 #import <dlfcn.h>
 #import <stdarg.h>
 
-#define DIV_VER "1.0.10"
+#define DIV_VER "1.0.11"
 #define DIV_PREF  "com.minis.div"
 #define DIV_PROBE "com.minis.divprobe"
 #define DIV_NOTIFY "com.minis.div.changed"
@@ -547,7 +547,9 @@ static void DIVAttach(UIView *pill) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     v.hidden = NO;
-    v.frame = vr;
+    if (layerMode != 3 || CGRectIsEmpty(v.frame)) {
+        v.frame = vr;          // 模式 3 交给 CADisplayLink 逐帧跟，避免两套坐标打架
+    }
     [CATransaction commit];
 
     static UIView *lastLoggedHost = nil;
@@ -610,6 +612,64 @@ static void DIVRestoreCurtains(void) {
     }
     [gCurtains removeAllObjects];
 }
+
+// 岛变形是 CA 动画，模型值不变、只有 presentationLayer 在动；
+// 每帧读 presentation 才能跟上 60fps，不然就是 0.2 秒跳一格
+static void DIVFollowTick(void) {
+    if (!gMap) return;
+    for (id key in [[gMap keyEnumerator] allObjects]) {
+        UIView *pill = (UIView *)key;
+        DIVVideoView *v = [gMap objectForKey:key];
+        if (!v || !pill) continue;
+        if (v.superview == nil || v.superview != pill.superview) continue;
+
+        CALayer *pl = (CALayer *)pill.layer.presentationLayer;
+        if (!pl) pl = pill.layer;
+        CGRect b = pl.bounds;
+        CGPoint pos = pl.position;
+        CGRect f = CGRectMake(pos.x - b.size.width * pl.anchorPoint.x,
+                              pos.y - b.size.height * pl.anchorPoint.y,
+                              b.size.width, b.size.height);
+        // 变形有时带缩放，按 transform 的缩放量补一下
+        CATransform3D tf = pl.transform;
+        CGFloat sx = sqrt(tf.m11 * tf.m11 + tf.m12 * tf.m12);
+        CGFloat sy = sqrt(tf.m21 * tf.m21 + tf.m22 * tf.m22);
+        if (sx > 0.01 && sy > 0.01 && (fabs(sx - 1.0) > 0.01 || fabs(sy - 1.0) > 0.01)) {
+            f.size.width *= sx;
+            f.size.height *= sy;
+            f.origin.x = pos.x - f.size.width * pl.anchorPoint.x;
+            f.origin.y = pos.y - f.size.height * pl.anchorPoint.y;
+        }
+
+        if (f.size.width < 8 || f.size.height < 6) continue;
+
+        CGFloat padX = DIVPrefNum(@"padX", 24.0);
+        CGFloat padY = DIVPrefNum(@"padY", 8.0);
+        if (padX < 0) padX = 0;
+        if (padY < 0) padY = 0;
+        f = CGRectInset(f, -padX, -padY);
+
+        if (CGRectEqualToRect(v.frame, f)) continue;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        v.frame = f;
+        [CATransaction commit];
+        [v setNeedsLayout];
+    }
+}
+
+@interface DIVDisplayLinkProxy : NSObject
+- (void)step:(CADisplayLink *)link;
+@end
+
+@implementation DIVDisplayLinkProxy
+- (void)step:(CADisplayLink *)link {
+    @try { DIVFollowTick(); } @catch (...) {}
+}
+@end
+
+static DIVDisplayLinkProxy *gLinkProxy = nil;
+static CADisplayLink *gLink = nil;
 
 static void DIVDetachAll(void) {
     DIVRestoreCurtains();
@@ -747,6 +807,12 @@ static void DIVNotifyCB(CFNotificationCenterRef c, void *o, CFStringRef n, const
             @try { DIVTick(); } @catch (NSException *e) { DIVLog(@"[tick] %@", e.reason); }
         }];
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+
+        if (!gLink) {
+            gLinkProxy = [DIVDisplayLinkProxy new];
+            gLink = [CADisplayLink displayLinkWithTarget:gLinkProxy selector:@selector(step:)];
+            [gLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        }
         @try { DIVTick(); } @catch (...) {}
     });
 }
