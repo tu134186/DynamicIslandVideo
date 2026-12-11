@@ -7,7 +7,7 @@
 #import <dlfcn.h>
 #import <stdarg.h>
 
-#define DIV_VER "1.0.5"
+#define DIV_VER "1.0.6"
 #define DIV_PREF  "com.minis.div"
 #define DIV_PROBE "com.minis.divprobe"
 #define DIV_NOTIFY "com.minis.div.changed"
@@ -431,52 +431,68 @@ static UIView *DIVFindBackdrop(UIView *pill) {
     return best;
 }
 
+// 真正画黑底的是「内容视图的父层」：它下面有黑色底、上面是系统图标
+static UIView *DIVFindContentHost(UIView *pill) {
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:pill];
+    NSInteger guard = 0;
+    while (stack.count && guard++ < 400) {
+        UIView *v = [stack lastObject];
+        [stack removeLastObject];
+        NSString *cn = NSStringFromClass(v.class);
+        if ([cn rangeOfString:@"ContentView"].location != NSNotFound && v.superview && v.superview != pill) {
+            return v.superview;
+        }
+        for (UIView *s in v.subviews) [stack addObject:s];
+    }
+    return nil;
+}
+
 static void DIVAttach(UIView *pill) {
     if (!pill) return;
     DIVEnsureMap();
 
     NSInteger layerMode = (NSInteger)DIVPrefNum(@"layer", 2.0);
-    UIView *backdrop = (layerMode == 2) ? DIVFindBackdrop(pill) : nil;
+    UIView *host = pill;
+    UIView *backdrop = nil;
     NSInteger insertIndex = 0;
-    if (backdrop) {
-        NSInteger bi = (NSInteger)[pill.subviews indexOfObject:backdrop];
-        if (bi >= 0) insertIndex = bi + 1;
+    if (layerMode == 2) {
+        UIView *contentHost = DIVFindContentHost(pill);
+        if (contentHost && contentHost.bounds.size.width > 20 && contentHost.bounds.size.height > 12) {
+            host = contentHost;      // 插到内容层最底下：黑底之上、图标之下
+        } else {
+            backdrop = DIVFindBackdrop(pill);
+            if (backdrop) {
+                NSInteger bi = (NSInteger)[pill.subviews indexOfObject:backdrop];
+                if (bi >= 0) insertIndex = bi + 1;
+            }
+        }
     }
 
     DIVVideoView *v = [gMap objectForKey:pill];
     if (!v) {
-        v = [[DIVVideoView alloc] initWithFrame:pill.bounds];
+        v = [[DIVVideoView alloc] initWithFrame:host.bounds];
         if (layerMode == 1) {
             [pill addSubview:v];
+            host = pill;
         } else {
-            [pill insertSubview:v atIndex:insertIndex];
+            [host insertSubview:v atIndex:insertIndex];
         }
         [gMap setObject:v forKey:pill];
         DIVOnce([NSString stringWithFormat:@"attach-%p", pill],
-                [NSString stringWithFormat:@"[attach] layer=%ld bg=%@ idx=%ld %@ %.0fx%.0f 子视图%@",
-                 (long)layerMode,
-                 backdrop ? [NSString stringWithFormat:@"%@ %.0fx%.0f", NSStringFromClass(backdrop.class),
-                              CGRectGetWidth(backdrop.frame), CGRectGetHeight(backdrop.frame)] : @"nil",
-                 (long)insertIndex, NSStringFromClass(pill.class),
+                [NSString stringWithFormat:@"[attach] layer=%ld host=%@ %.0fx%.0f in %@ %.0fx%.0f 子视图%@",
+                 (long)layerMode, NSStringFromClass(host.class),
+                 CGRectGetWidth(host.bounds), CGRectGetHeight(host.bounds),
+                 NSStringFromClass(pill.class),
                  CGRectGetWidth(pill.bounds), CGRectGetHeight(pill.bounds),
                  [NSString stringWithFormat:@"%@%@", DIVDumpTree(pill, 4), DIVParentChain(pill)]]);
-    } else if (v.superview != pill) {
+    } else if (v.superview != host) {
         [v removeFromSuperview];
-        [pill insertSubview:v atIndex:insertIndex];
-    } else if (backdrop) {
-        NSInteger ourIdx = (NSInteger)[pill.subviews indexOfObject:v];
-        NSInteger bgIdx = (NSInteger)[pill.subviews indexOfObject:backdrop];
-        if (ourIdx >= 0 && bgIdx >= 0 && ourIdx < bgIdx) {
-            [v removeFromSuperview];
-            NSInteger again = (NSInteger)[pill.subviews indexOfObject:backdrop];
-            [pill insertSubview:v atIndex:(again >= 0 ? again + 1 : 0)];
-            DIVOnce([NSString stringWithFormat:@"relayer-%p", pill],
-                    [NSString stringWithFormat:@"[relayer] 视频从第 %ld 层挪到黑底之上（黑底 %@ 第 %ld 层）",
-                     (long)ourIdx, NSStringFromClass(backdrop.class), (long)again]);
-        }
+        [host insertSubview:v atIndex:(layerMode == 1 ? host.subviews.count : insertIndex)];
+        DIVOnce([NSString stringWithFormat:@"move-%p", pill],
+                [NSString stringWithFormat:@"[relayer] 视频挪到 %@", NSStringFromClass(host.class)]);
     }
 
-    CGRect vr = pill.bounds;
+    CGRect vr = host.bounds;
 
     // 画面外扩：比硬件岛画得更大（系统不裁剪祖先，KZSA 已验证）
     CGFloat padX = DIVPrefNum(@"padX", 0.0);
@@ -485,8 +501,8 @@ static void DIVAttach(UIView *pill) {
     if (padY < 0) padY = 0; if (padY > 40) padY = 40;
     if (padX > 0 || padY > 0) vr = CGRectInset(vr, -padX, -padY);
 
-    CGFloat screenW = pill.window ? pill.window.bounds.size.width : vr.size.width;
-    CGPoint po = pill.window ? [pill convertPoint:CGPointZero toView:pill.window] : CGPointZero;
+    CGFloat screenW = host.window ? host.window.bounds.size.width : vr.size.width;
+    CGPoint po = host.window ? [host convertPoint:CGPointZero toView:host.window] : CGPointZero;
     CGFloat centerInViewX = screenW / 2.0 - po.x - vr.origin.x;
 
     [CATransaction begin];
@@ -607,7 +623,6 @@ static void DIVReapply(void) {
             DIVSweepStrays();
             return;
         }
-        gWasActive = NO;
         @try { DIVTick(); } @catch (...) {}
         DIVLog(@"[apply] mode=%ld zoom=%.2f corner=%.2f dim=%.2f trigger=%ld layer=%ld",
                (long)DIVPrefNum(@"mode", 0), DIVPrefNum(@"zoom", 1.0), DIVPrefNum(@"corner", 1.0),
