@@ -413,7 +413,8 @@ static NSString *DIVHumanSize(NSString *name) {
 - (void)deleteFile:(NSString *)f {
     NSString *p = [DIV_DIR stringByAppendingPathComponent:f];
     [[NSFileManager defaultManager] removeItemAtPath:p error:nil];
-    if ([[DIVPrefStr(@"videoFile") ?: @"" isEqualToString:f]) DIVPrefClear(@"videoFile");
+    NSString *curFile = DIVPrefStr(@"videoFile") ?: @"";
+    if ([curFile isEqualToString:f]) DIVPrefClear(@"videoFile");
     DIVPost();
     _specifiers = nil;
     [self reloadSpecifiers];
@@ -481,12 +482,6 @@ static NSString *DIVHumanSize(NSString *name) {
     _specifiers = nil;
     [self reloadSpecifiers];
     [self alert:ok ? [NSString stringWithFormat:@"导入了 %ld 个视频。", (long)ok] : @"没找到能用的视频文件（要 mp4 / mov）。"];
-}
-
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)c {}
-
-@end
-视频。", (long)ok] : @"没找到能用的视频文件（要 mp4 / mov）。"];
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)c {}
