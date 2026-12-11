@@ -19,11 +19,13 @@
 static NSMutableString *gLog = nil;
 static NSMutableSet *gSeen = nil;
 
+static NSString *DIVLogPath(void) { return @"/var/mobile/Library/DIV/div.log"; }
+
 static void DIVFlush(void) {
     if (!gLog) return;
-    CFPreferencesSetAppValue(CFSTR("dump"), (__bridge CFStringRef)[gLog copy], CFSTR(DIV_PROBE));
-    CFPreferencesSetAppValue(CFSTR("ver"), (__bridge CFStringRef)[NSString stringWithUTF8String:DIV_VER], CFSTR(DIV_PROBE));
-    CFPreferencesAppSynchronize(CFSTR(DIV_PROBE));
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:@"/var/mobile/Library/DIV" withIntermediateDirectories:YES attributes:nil error:nil];
+    [[gLog copy] writeToFile:DIVLogPath() atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 static void DIVLog(NSString *fmt, ...) {
     if (!gLog) gLog = [NSMutableString string];
@@ -31,6 +33,10 @@ static void DIVLog(NSString *fmt, ...) {
     NSString *body = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
     if (gLog.length < 60000) [gLog appendFormat:@"%@\n", body];
+    static double lastFlush = 0;
+    double now = CACurrentMediaTime();
+    if (now - lastFlush < 1.0) return;      // 每秒最多落盘一次
+    lastFlush = now;
     DIVFlush();
 }
 static void DIVOnce(NSString *key, NSString *msg) {
@@ -117,6 +123,8 @@ static BOOL DIVCaptured(void) {
 @property (nonatomic, strong) UIView *dim;
 @property (nonatomic, copy) NSString *path;
 @property (nonatomic, strong) id endObs;
+@property (nonatomic) BOOL holeMode;
+@property (nonatomic) CGFloat holeW;
 @end
 
 @implementation DIVVideoView
@@ -181,6 +189,13 @@ static BOOL DIVCaptured(void) {
             [NSString stringWithFormat:@"[video] 播放 %@", path.lastPathComponent]);
 }
 
+- (void)divSetHole:(BOOL)on width:(CGFloat)w {
+    if (on == _holeMode && fabs(w - _holeW) < 0.5) return;
+    _holeMode = on;
+    _holeW = w;
+    [self setNeedsLayout];
+}
+
 - (void)divStop {
     if (_endObs) {
         [[NSNotificationCenter defaultCenter] removeObserver:_endObs];
@@ -215,8 +230,31 @@ static BOOL DIVCaptured(void) {
     [CATransaction setDisableActions:YES];
     CGFloat w = b.size.width * z, h = b.size.height * z;
     _pl.frame = CGRectMake((b.size.width - w) / 2.0, (b.size.height - h) / 2.0, w, h);
-    _pl.cornerRadius = MIN(b.size.width, b.size.height) / 2.0 * cf;
-    self.layer.cornerRadius = MIN(b.size.width, b.size.height) / 2.0 * cf;
+
+    if (_holeMode && b.size.width > 80) {
+        // 绕过硬件挖孔：视频整幅绘制，只在左右两块显示，中间挖孔带留空
+        CGFloat gap = _holeW > 4 ? _holeW : 38.0;
+        if (gap > b.size.width - 30) gap = b.size.width - 30;
+        CGFloat gx = (b.size.width - gap) / 2.0;
+        CGFloat rr = MIN(b.size.height / 2.0, gx / 2.0);
+        UIBezierPath *path = [UIBezierPath bezierPath];
+        [path appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, gx, b.size.height)
+                                               byRoundingCorners:UIRectCornerTopLeft | UIRectCornerBottomLeft
+                                                     cornerRadii:CGSizeMake(rr, rr)]];
+        [path appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(b.size.width - gx, 0, gx, b.size.height)
+                                               byRoundingCorners:UIRectCornerTopRight | UIRectCornerBottomRight
+                                                     cornerRadii:CGSizeMake(rr, rr)]];
+        CAShapeLayer *maskLayer = [CAShapeLayer layer];
+        maskLayer.path = path.CGPath;
+        maskLayer.fillColor = [UIColor whiteColor].CGColor;
+        self.layer.mask = maskLayer;
+        self.layer.cornerRadius = 0.0;
+        _pl.cornerRadius = rr;
+    } else {
+        if (self.layer.mask) self.layer.mask = nil;
+        _pl.cornerRadius = MIN(b.size.width, b.size.height) / 2.0 * cf;
+        self.layer.cornerRadius = MIN(b.size.width, b.size.height) / 2.0 * cf;
+    }
     [CATransaction commit];
 
     _dim.alpha = dimA;
@@ -352,6 +390,8 @@ static void DIVAttach(UIView *pill) {
     v.hidden = NO;
     v.frame = pill.bounds;
     [CATransaction commit];
+    BOOL hole = (DIVPrefNum(@"canvas", 0.0) >= 1.0) && CGRectGetWidth(pill.bounds) > 90;
+    [v divSetHole:hole width:(CGFloat)DIVPrefNum(@"holeW", 38.0)];
     [v setNeedsLayout];
     [v divLoad:DIVCurrentVideoPath()];
 }
@@ -466,6 +506,8 @@ static void DIVNotifyCB(CFNotificationCenterRef c, void *o, CFStringRef n, const
         Dl_info di; NSString *path = @"?";
         if (dladdr((void *)&DIVTick, &di) && di.dli_fname) path = [NSString stringWithUTF8String:di.dli_fname];
         DIVLog(@"ctor v" DIV_VER " dylib=%@", path);
+        CFPreferencesSetAppValue(CFSTR("ver"), (__bridge CFStringRef)[NSString stringWithUTF8String:DIV_VER], CFSTR(DIV_PROBE));
+        CFPreferencesAppSynchronize(CFSTR(DIV_PROBE));
     }
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, DIVNotifyCB,
                                     CFSTR(DIV_NOTIFY), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);

@@ -29,9 +29,10 @@ for d in /Library/MobileSubstrate/DynamicLibraries /var/jb/Library/MobileSubstra
 done
 echo "-- 视频目录 --"
 ls -l /var/mobile/Library/DIV/videos 2>/dev/null || echo "目录不存在"
+echo "-- roothidepatch 标记 --"
+ls -l /Library/MobileSubstrate/DynamicLibraries/DIV.dylib.roothidepatch 2>/dev/null || echo "缺失"
 echo "-- 运行日志 --"
-cp /var/mobile/Library/Preferences/com.minis.divprobe.plist /tmp/divlog.plist 2>/dev/null && \
-  plutil -convert xml1 /tmp/divlog.plist 2>/dev/null && sed -n '1,80p' /tmp/divlog.plist
+tail -40 /var/mobile/Library/DIV/div.log 2>/dev/null || echo "还没有日志（SpringBoard 未重启或插件未加载）"
 echo "-- 安装版本 --"
 dpkg -s com.minis.div 2>/dev/null | grep -E '^Version|^Status'
 CHK

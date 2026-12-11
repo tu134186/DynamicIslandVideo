@@ -188,6 +188,22 @@ static NSString *DIVHumanSize(NSString *name) {
                 if ([s respondsToSelector:@selector(setCellClass:)]) [s setCellClass:stepper];
             }
             NSString *key = [s propertyForKey:@"key"];
+            NSArray *optKeys = @[@"mode", @"trigger", @"layer", @"canvas"];
+            if (key && [optKeys containsObject:key]) {
+                NSArray *vals = [s propertyForKey:@"values"];
+                NSArray *titles = [s propertyForKey:@"titles"];
+                id curOpt = DIVPrefObj(key) ?: [s propertyForKey:@"default"];
+                NSString *curS = [curOpt respondsToSelector:@selector(stringValue)]
+                                 ? [curOpt stringValue] : [curOpt description];
+                for (NSUInteger i = 0; i < vals.count && i < titles.count; i++) {
+                    id v = vals[i];
+                    NSString *vs = [v respondsToSelector:@selector(stringValue)] ? [v stringValue] : [v description];
+                    if ([vs isEqualToString:(curS ?: @"")]) {
+                        [s setName:[NSString stringWithFormat:@"%@ · %@", [s propertyForKey:@"label"] ?: @"", titles[i]]];
+                        break;
+                    }
+                }
+            }
             if ([key isEqualToString:@"videoFile"]) {
                 NSString *cur = DIVPrefStr(@"videoFile");
                 if (!cur.length) cur = DIVFiles().firstObject;
@@ -485,5 +501,62 @@ static NSString *DIVHumanSize(NSString *name) {
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)c {}
+
+@end
+
+#pragma mark - 通用选项页（不用系统的 PSListItemsController，避免闪退）
+
+@interface DIVOptionListController : PSListController
+@end
+
+@implementation DIVOptionListController
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    _specifiers = nil;
+    [self reloadSpecifiers];
+}
+
+- (id)specifiers {
+    if (_specifiers == nil) {
+        NSArray *vals = [self.specifier propertyForKey:@"values"];
+        NSArray *titles = [self.specifier propertyForKey:@"titles"];
+        if (![vals isKindOfClass:[NSArray class]]) vals = @[];
+        if (![titles isKindOfClass:[NSArray class]]) titles = @[];
+        NSString *key = [self.specifier propertyForKey:@"key"];
+        id cur = key ? DIVPrefObj(key) : nil;
+        if (!cur) cur = [self.specifier propertyForKey:@"default"];
+        NSString *curS = [cur respondsToSelector:@selector(stringValue)] ? [cur stringValue] : [cur description];
+
+        NSMutableArray *arr = [NSMutableArray array];
+        [arr addObject:[PSSpecifier groupSpecifierWithName:@"点一下切换"]];
+        for (NSUInteger i = 0; i < vals.count && i < titles.count; i++) {
+            id v = vals[i];
+            NSString *vs = [v respondsToSelector:@selector(stringValue)] ? [v stringValue] : [v description];
+            NSString *t = titles[i];
+            BOOL sel = [vs isEqualToString:(curS ?: @"")];
+            NSString *title = sel ? [@"✓  " stringByAppendingString:t] : t;
+
+            PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:title
+                                                              target:self set:nil get:nil detail:nil
+                                                                cell:PSButtonCell edit:nil];
+            [sp setButtonAction:@selector(pickOption:)];
+            [sp setProperty:v forKey:@"divValue"];
+            [arr addObject:sp];
+        }
+        _specifiers = arr;
+    }
+    return _specifiers;
+}
+
+- (void)pickOption:(PSSpecifier *)sender {
+    id v = [sender propertyForKey:@"divValue"];
+    NSString *key = [self.specifier propertyForKey:@"key"];
+    if (!v || !key) return;
+    DIVPrefSet(key, v);
+    DIVPost();
+    _specifiers = nil;
+    [self reloadSpecifiers];
+}
 
 @end

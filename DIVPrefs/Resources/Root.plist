@@ -48,9 +48,9 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
+			<string>PSLinkCell</string>
 			<key>detail</key>
-			<string>PSListItemsController</string>
+			<string>DIVOptionListController</string>
 			<key>key</key>
 			<string>mode</string>
 			<key>label</key>
@@ -65,16 +65,16 @@
 			</array>
 			<key>titles</key>
 			<array>
-				<string>共用背景（所有形态）</string>
-				<string>展开背景（仅长条）</string>
-				<string>小圆岛（仅圆形）</string>
+				<string>共用背景</string>
+				<string>展开背景</string>
+				<string>小圆岛</string>
 			</array>
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
+			<string>PSLinkCell</string>
 			<key>detail</key>
-			<string>PSListItemsController</string>
+			<string>DIVOptionListController</string>
 			<key>key</key>
 			<string>trigger</string>
 			<key>label</key>
@@ -88,9 +88,55 @@
 			</array>
 			<key>titles</key>
 			<array>
-				<string>只要有岛就显示</string>
+				<string>有岛就显示</string>
 				<string>仅录屏时</string>
 			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>画布与挖孔</string>
+			<key>footerText</key>
+			<string>14 Pro / Pro Max 上有两个物理挖孔（前摄 + 原深感），屏幕那里本来就没有像素。选「绕过挖孔」时视频按整幅绘制、只显示左右两块，中间那条挖孔带留黑，看起来就是完整一整幅；改成「整幅」则视频会被挖孔切断。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>DIVOptionListController</string>
+			<key>key</key>
+			<string>canvas</string>
+			<key>label</key>
+			<string>画布方式</string>
+			<key>default</key>
+			<integer>1</integer>
+			<key>values</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
+			<key>titles</key>
+			<array>
+				<string>整幅（会被挖孔切断）</string>
+				<string>绕过挖孔（推荐）</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSStaticTextCell</string>
+			<key>key</key>
+			<string>holeW</string>
+			<key>label</key>
+			<string>挖孔带宽</string>
+			<key>default</key>
+			<real>38.0</real>
+			<key>min</key>
+			<real>24.0</real>
+			<key>max</key>
+			<real>64.0</real>
+			<key>step</key>
+			<real>0.5</real>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -108,7 +154,7 @@
 			<key>default</key>
 			<real>1.0</real>
 			<key>min</key>
-			<real>0.8</real>
+			<real>0.6</real>
 			<key>max</key>
 			<real>2.0</real>
 			<key>step</key>
@@ -156,9 +202,9 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
+			<string>PSLinkCell</string>
 			<key>detail</key>
-			<string>PSListItemsController</string>
+			<string>DIVOptionListController</string>
 			<key>key</key>
 			<string>layer</string>
 			<key>label</key>
@@ -200,7 +246,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>版本 1.0.0 · 视频目录 /var/mobile/Library/DIV/videos</string>
+			<string>版本 1.0.1 · 视频目录 /var/mobile/Library/DIV/videos</string>
 		</dict>
 	</array>
 </dict>
