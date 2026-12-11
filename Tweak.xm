@@ -7,7 +7,7 @@
 #import <dlfcn.h>
 #import <stdarg.h>
 
-#define DIV_VER "1.0.0"
+#define DIV_VER "1.0.5"
 #define DIV_PREF  "com.minis.div"
 #define DIV_PROBE "com.minis.divprobe"
 #define DIV_NOTIFY "com.minis.div.changed"
@@ -421,17 +421,10 @@ static UIView *DIVFindBackdrop(UIView *pill) {
     if (pb.size.width < 4 || pb.size.height < 4) return nil;
     for (UIView *s in pill.subviews) {
         if (s.tag == DIV_TAG) continue;
+        NSString *cn = NSStringFromClass(s.class);
+        if ([cn rangeOfString:@"ContentView"].location != NSNotFound) continue;
         CGFloat w = s.frame.size.width, h = s.frame.size.height;
-        if (w < pb.size.width * 0.6 || h < pb.size.height * 0.6) continue;
-        BOOL dark = NO;
-        UIColor *c = s.backgroundColor;
-        if (c) {
-            CGFloat r = 1, g = 1, b = 1, a = 0;
-            if ([c getRed:&r green:&g blue:&b alpha:&a]) {
-                if (a > 0.35 && (r + g + b) / 3.0 < 0.3) dark = YES;
-            }
-        }
-        if (!dark && ![s isKindOfClass:NSClassFromString(@"UIVisualEffectView")]) continue;
+        if (w < pb.size.width * 0.5 || h < pb.size.height * 0.5) continue;
         CGFloat area = w * h;
         if (area > bestArea) { bestArea = area; best = s; }
     }
@@ -462,20 +455,28 @@ static void DIVAttach(UIView *pill) {
         DIVOnce([NSString stringWithFormat:@"attach-%p", pill],
                 [NSString stringWithFormat:@"[attach] layer=%ld bg=%@ idx=%ld %@ %.0fx%.0f 子视图%@",
                  (long)layerMode,
-                 backdrop ? NSStringFromClass(backdrop.class) : @"nil",
+                 backdrop ? [NSString stringWithFormat:@"%@ %.0fx%.0f", NSStringFromClass(backdrop.class),
+                              CGRectGetWidth(backdrop.frame), CGRectGetHeight(backdrop.frame)] : @"nil",
                  (long)insertIndex, NSStringFromClass(pill.class),
                  CGRectGetWidth(pill.bounds), CGRectGetHeight(pill.bounds),
                  [NSString stringWithFormat:@"%@%@", DIVDumpTree(pill, 4), DIVParentChain(pill)]]);
     } else if (v.superview != pill) {
         [v removeFromSuperview];
         [pill insertSubview:v atIndex:insertIndex];
+    } else if (backdrop) {
+        NSInteger ourIdx = (NSInteger)[pill.subviews indexOfObject:v];
+        NSInteger bgIdx = (NSInteger)[pill.subviews indexOfObject:backdrop];
+        if (ourIdx >= 0 && bgIdx >= 0 && ourIdx < bgIdx) {
+            [v removeFromSuperview];
+            NSInteger again = (NSInteger)[pill.subviews indexOfObject:backdrop];
+            [pill insertSubview:v atIndex:(again >= 0 ? again + 1 : 0)];
+            DIVOnce([NSString stringWithFormat:@"relayer-%p", pill],
+                    [NSString stringWithFormat:@"[relayer] 视频从第 %ld 层挪到黑底之上（黑底 %@ 第 %ld 层）",
+                     (long)ourIdx, NSStringFromClass(backdrop.class), (long)again]);
+        }
     }
 
     CGRect vr = pill.bounds;
-    if (backdrop) {
-        CGRect r2 = [backdrop convertRect:backdrop.bounds toView:pill];
-        if (r2.size.width > 8 && r2.size.height > 6) vr = r2;
-    }
 
     // 画面外扩：比硬件岛画得更大（系统不裁剪祖先，KZSA 已验证）
     CGFloat padX = DIVPrefNum(@"padX", 0.0);
