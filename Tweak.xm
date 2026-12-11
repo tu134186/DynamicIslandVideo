@@ -1,0 +1,482 @@
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <AVFoundation/AVFoundation.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+#import <stdarg.h>
+
+#define DIV_VER "1.0.0"
+#define DIV_PREF  "com.minis.div"
+#define DIV_PROBE "com.minis.divprobe"
+#define DIV_NOTIFY "com.minis.div.changed"
+#define DIV_TAG 0x444956
+#define DIV_DIR "/var/mobile/Library/DIV/videos"
+
+#pragma mark - 日志（写到探针偏好域，方便排障）
+
+static NSMutableString *gLog = nil;
+static NSMutableSet *gSeen = nil;
+
+static void DIVFlush(void) {
+    if (!gLog) return;
+    CFPreferencesSetAppValue(CFSTR("dump"), (__bridge CFStringRef)[gLog copy], CFSTR(DIV_PROBE));
+    CFPreferencesSetAppValue(CFSTR("ver"), (__bridge CFStringRef)[NSString stringWithUTF8String:DIV_VER], CFSTR(DIV_PROBE));
+    CFPreferencesAppSynchronize(CFSTR(DIV_PROBE));
+}
+static void DIVLog(NSString *fmt, ...) {
+    if (!gLog) gLog = [NSMutableString string];
+    va_list ap; va_start(ap, fmt);
+    NSString *body = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    if (gLog.length < 60000) [gLog appendFormat:@"%@\n", body];
+    DIVFlush();
+}
+static void DIVOnce(NSString *key, NSString *msg) {
+    if (!gSeen) gSeen = [NSMutableSet set];
+    if ([gSeen containsObject:key]) return;
+    [gSeen addObject:key];
+    if (msg.length) DIVLog(@"%@", msg);
+}
+
+#pragma mark - 偏好读取
+
+static id DIVPrefRaw(NSString *key) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR(DIV_PREF));
+    return v ? (__bridge_transfer id)v : nil;
+}
+static double DIVPrefNum(NSString *key, double dflt) {
+    id v = DIVPrefRaw(key);
+    if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+    if ([v isKindOfClass:[NSString class]]) return [(NSString *)v doubleValue];
+    return dflt;
+}
+static BOOL DIVPrefBool(NSString *key, BOOL dflt) {
+    id v = DIVPrefRaw(key);
+    if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
+    if ([v isKindOfClass:[NSString class]]) return [(NSString *)v boolValue];
+    return dflt;
+}
+static NSString *DIVPrefStr(NSString *key) {
+    id v = DIVPrefRaw(key);
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
+
+#pragma mark - 视频文件
+
+static BOOL DIVIsVideoName(NSString *n) {
+    NSString *l = n.lowercaseString;
+    return [l hasSuffix:@".mp4"] || [l hasSuffix:@".mov"] || [l hasSuffix:@".m4v"] || [l hasSuffix:@".3gp"];
+}
+
+static NSArray<NSString *> *DIVVideoNames(void) {
+    NSArray *fs = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@DIV_DIR error:nil];
+    if (![fs isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *n in fs) if (DIVIsVideoName(n)) [out addObject:n];
+    return [out sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+}
+
+// 目录扫描有开销，缓存 3 秒
+static NSString *DIVCurrentVideoPath(void) {
+    static NSString *cached = nil;
+    static double cachedAt = 0;
+    double now = CACurrentMediaTime();
+    if (cached && (now - cachedAt) < 3.0 && [[NSFileManager defaultManager] fileExistsAtPath:cached]) return cached;
+
+    NSString *f = DIVPrefStr(@"videoFile");
+    NSString *p = nil;
+    if (f.length) {
+        NSString *cand = [@DIV_DIR stringByAppendingPathComponent:f];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:cand]) p = cand;
+    }
+    if (!p) {
+        NSString *first = DIVVideoNames().firstObject;
+        if (first.length) p = [@DIV_DIR stringByAppendingPathComponent:first];
+    }
+    cached = p;
+    cachedAt = now;
+    return p;
+}
+
+#pragma mark - 录屏判定
+
+static BOOL DIVCaptured(void) {
+    @try {
+        for (UIScreen *s in [UIScreen screens]) if (s.isCaptured) return YES;
+    } @catch (...) {}
+    return NO;
+}
+
+#pragma mark - 视频视图
+
+@interface DIVVideoView : UIView
+@property (nonatomic, strong) AVPlayer *player;
+@property (nonatomic, strong) AVPlayerLayer *pl;
+@property (nonatomic, strong) UIView *dim;
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, strong) id endObs;
+@end
+
+@implementation DIVVideoView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.tag = DIV_TAG;
+        self.userInteractionEnabled = NO;
+        self.clipsToBounds = YES;
+        self.backgroundColor = [UIColor blackColor];
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+
+        _pl = [AVPlayerLayer layer];
+        _pl.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        _pl.backgroundColor = [UIColor blackColor].CGColor;
+        _pl.masksToBounds = YES;
+        [self.layer addSublayer:_pl];
+
+        _dim = [[UIView alloc] initWithFrame:self.bounds];
+        _dim.userInteractionEnabled = NO;
+        _dim.backgroundColor = [UIColor blackColor];
+        _dim.alpha = 0.0;
+        _dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_dim];
+    }
+    return self;
+}
+
+- (void)divLoad:(NSString *)path {
+    if (path.length == 0) {
+        DIVOnce(@"no-video", @"[video] 没有可用视频文件");
+        return;
+    }
+    if ([path isEqualToString:_path] && _player) return;
+    [self divStop];
+
+    _path = [path copy];
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:path]];
+    if (!item) { DIVLog(@"[video] item 创建失败 %@", path); return; }
+
+    AVPlayer *p = [AVPlayer playerWithPlayerItem:item];
+    p.muted = YES;
+    p.volume = 0.0f;
+    p.actionAtItemEnd = AVPlayerActionAtItemEndNone;
+    if (@available(iOS 10.0, *)) p.automaticallyWaitsToMinimizeStalling = NO;
+    _player = p;
+    _pl.player = p;
+
+    __weak typeof(self) weakSelf = self;
+    _endObs = [[NSNotificationCenter defaultCenter] addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+                                                               object:item
+                                                                queue:[NSOperationQueue mainQueue]
+                                                           usingBlock:^(NSNotification *note) {
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s.player) return;
+        [s.player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        [s.player play];
+    }];
+    [p play];
+    DIVOnce([NSString stringWithFormat:@"play-%@", path.lastPathComponent],
+            [NSString stringWithFormat:@"[video] 播放 %@", path.lastPathComponent]);
+}
+
+- (void)divStop {
+    if (_endObs) {
+        [[NSNotificationCenter defaultCenter] removeObserver:_endObs];
+        _endObs = nil;
+    }
+    if (_player) {
+        [_player pause];
+        _pl.player = nil;
+        _player = nil;
+    }
+    _path = nil;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b = self.bounds;
+    if (b.size.width < 2 || b.size.height < 2) return;
+
+    double z = DIVPrefNum(@"zoom", 1.0);
+    if (z < 0.6) z = 0.6;
+    if (z > 2.0) z = 2.0;
+
+    double cf = DIVPrefNum(@"corner", 1.0);
+    if (cf < 0.0) cf = 0.0;
+    if (cf > 1.0) cf = 1.0;
+
+    double dimA = DIVPrefNum(@"dim", 0.0);
+    if (dimA < 0.0) dimA = 0.0;
+    if (dimA > 0.85) dimA = 0.85;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CGFloat w = b.size.width * z, h = b.size.height * z;
+    _pl.frame = CGRectMake((b.size.width - w) / 2.0, (b.size.height - h) / 2.0, w, h);
+    _pl.cornerRadius = MIN(b.size.width, b.size.height) / 2.0 * cf;
+    self.layer.cornerRadius = MIN(b.size.width, b.size.height) / 2.0 * cf;
+    [CATransaction commit];
+
+    _dim.alpha = dimA;
+    [self bringSubviewToFront:_dim];
+}
+
+- (void)dealloc { [self divStop]; }
+
+@end
+
+#pragma mark - 找岛
+
+static NSArray<UIWindow *> *DIVWindows(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    @try {
+        for (UIScene *sc in [[UIApplication sharedApplication] connectedScenes]) {
+            if ([sc isKindOfClass:[UIWindowScene class]]) {
+                [out addObjectsFromArray:((UIWindowScene *)sc).windows];
+            }
+        }
+    } @catch (...) {}
+    return out;
+}
+
+static BOOL DIVIsPillClass(NSString *cn) {
+    if ([cn rangeOfString:@"SBSystemApertureContainerView"].location == NSNotFound) return NO;
+    if ([cn rangeOfString:@"ContentView"].location != NSNotFound) return NO;
+    return YES;
+}
+
+// 扫全窗口找所有药丸容器，去掉互相嵌套的（只留最外层 = 整个岛的形状）
+static NSArray<UIView *> *DIVPills(void) {
+    NSMutableArray *all = [NSMutableArray array];
+    NSMutableArray *stack = [NSMutableArray array];
+    for (UIWindow *w in DIVWindows()) [stack addObject:w];
+
+    NSInteger guard = 0;
+    while (stack.count && guard++ < 8000) {
+        UIView *v = [stack lastObject];
+        [stack removeLastObject];
+        if (DIVIsPillClass(NSStringFromClass(v.class))) {
+            if (v.window && !v.hidden && v.alpha > 0.01) [all addObject:v];
+        }
+        for (UIView *sub in v.subviews) [stack addObject:sub];
+    }
+
+    NSMutableArray *out = [NSMutableArray array];
+    for (UIView *v in all) {
+        BOOL nested = NO;
+        for (UIView *o in all) {
+            if (o == v) continue;
+            if ([v isDescendantOfView:o]) { nested = YES; break; }
+        }
+        if (!nested) [out addObject:v];
+    }
+    return out;
+}
+
+static UIView *DIVBestPill(NSArray<UIView *> *pills, NSInteger mode) {
+    UIView *best = nil;
+    CGFloat bestArea = -1;
+    for (UIView *p in pills) {
+        CGRect b = p.bounds;
+        CGFloat w = b.size.width, h = b.size.height;
+        if (w < 18 || h < 10) continue;
+        if (mode == 2) {
+            if (w > 70) continue;              // 小圆岛：接近圆形
+        } else if (mode == 1) {
+            if (w < 190) continue;             // 展开态：长条
+        }
+        CGFloat area = w * h;
+        if (area > bestArea) { bestArea = area; best = p; }
+    }
+    return best;
+}
+
+static NSString *DIVDumpTree(UIView *root, NSInteger maxDepth) {
+    NSMutableString *s = [NSMutableString string];
+    NSMutableArray *layer = [NSMutableArray arrayWithObject:root];
+    NSInteger depth = 0;
+    while (layer.count && depth < maxDepth) {
+        NSMutableArray *next = [NSMutableArray array];
+        for (UIView *v in layer) {
+            [s appendFormat:@"\n%@%@ %.0fx%.0f op=%.2f cl=%@",
+             depth == 0 ? @"" : @"└ ",
+             NSStringFromClass(v.class),
+             CGRectGetWidth(v.bounds), CGRectGetHeight(v.bounds),
+             v.alpha, v.isOpaque ? @"Y" : @"N"];
+            for (UIView *c in v.subviews) [next addObject:c];
+        }
+        [s appendString:@"\n"];
+        layer = next;
+        depth++;
+    }
+    return s;
+}
+
+#pragma mark - 挂载 / 摘除
+
+static NSMapTable *gMap = nil;   // pill(弱) -> DIVVideoView(强)
+
+static void DIVEnsureMap(void) {
+    if (!gMap) gMap = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                            valueOptions:NSPointerFunctionsStrongMemory];
+}
+
+static void DIVAttach(UIView *pill) {
+    if (!pill) return;
+    DIVEnsureMap();
+
+    DIVVideoView *v = [gMap objectForKey:pill];
+    if (!v) {
+        v = [[DIVVideoView alloc] initWithFrame:pill.bounds];
+        BOOL top = DIVPrefNum(@"layer", 0.0) >= 1.0;
+        if (top || pill.subviews.count == 0) {
+            [pill addSubview:v];
+        } else {
+            [pill insertSubview:v atIndex:0];
+        }
+        [gMap setObject:v forKey:pill];
+        DIVOnce([NSString stringWithFormat:@"attach-%p", pill],
+                [NSString stringWithFormat:@"[attach] %@ %.0fx%.0f top=%d 子视图%@",
+                 NSStringFromClass(pill.class),
+                 CGRectGetWidth(pill.bounds), CGRectGetHeight(pill.bounds),
+                 (int)top, DIVDumpTree(pill, 3)]);
+    } else if (v.superview != pill) {
+        [v removeFromSuperview];
+        [pill addSubview:v];
+    }
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    v.hidden = NO;
+    v.frame = pill.bounds;
+    [CATransaction commit];
+    [v setNeedsLayout];
+    [v divLoad:DIVCurrentVideoPath()];
+}
+
+static void DIVDetachAll(void) {
+    if (!gMap) return;
+    for (id key in [[gMap keyEnumerator] allObjects]) {
+        DIVVideoView *v = [gMap objectForKey:key];
+        [v divStop];
+        [v removeFromSuperview];
+    }
+    [gMap removeAllObjects];
+}
+
+// 递归扫全窗口清掉残留（父视图重建时 gMap 可能已失联）
+static void DIVSweep(UIView *v, NSInteger depth, NSMutableSet *keep) {
+    if (!v || depth > 26) return;
+    for (UIView *s in [v.subviews copy]) {
+        if (s.tag == DIV_TAG && ![keep containsObject:s]) {
+            [(DIVVideoView *)s divStop];
+            [s removeFromSuperview];
+            continue;
+        }
+        DIVSweep(s, depth + 1, keep);
+    }
+}
+
+static void DIVSweepStrays(void) {
+    NSMutableSet *keep = [NSMutableSet set];
+    if (gMap) for (id k in [[gMap keyEnumerator] allObjects]) {
+        id v = [gMap objectForKey:k];
+        if (v) [keep addObject:v];
+    }
+    for (UIWindow *w in DIVWindows()) DIVSweep(w, 0, keep);
+}
+
+#pragma mark - Tick
+
+static BOOL gWasActive = NO;
+
+static void DIVTick(void) {
+    BOOL on = DIVPrefBool(@"enabled", YES);
+    if (!on) {
+        if (gWasActive || (gMap && gMap.count)) {
+            DIVDetachAll();
+            DIVSweepStrays();
+            gWasActive = NO;
+            DIVLog(@"[switch] 已关闭，视频已移除");
+        }
+        return;
+    }
+
+    NSInteger trigger = (NSInteger)DIVPrefNum(@"trigger", 0.0);
+    if (trigger == 1 && !DIVCaptured()) {
+        if (gWasActive) {
+            DIVDetachAll();
+            DIVSweepStrays();
+            gWasActive = NO;
+            DIVLog(@"[state] 不在录屏，已移除视频");
+        }
+        return;
+    }
+
+    NSInteger mode = (NSInteger)DIVPrefNum(@"mode", 0.0);
+    NSArray<UIView *> *pills = DIVPills();
+    UIView *best = DIVBestPill(pills, mode);
+
+    if (!best) {
+        if (gWasActive) {
+            DIVDetachAll();
+            DIVSweepStrays();
+            gWasActive = NO;
+            DIVLog(@"[state] 没找到匹配的岛（mode=%ld 共 %lu 个容器）", (long)mode, (unsigned long)pills.count);
+        }
+        return;
+    }
+
+    if (!gWasActive) {
+        gWasActive = YES;
+        DIVLog(@"[state] 找到岛 mode=%ld %.0fx%.0f",
+               (long)mode, CGRectGetWidth(best.bounds), CGRectGetHeight(best.bounds));
+    }
+
+    DIVAttach(best);
+    DIVSweepStrays();
+}
+
+#pragma mark - 设置变更
+
+static void DIVReapply(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gSeen = nil;
+        if (!DIVPrefBool(@"enabled", YES)) {
+            DIVDetachAll();
+            DIVSweepStrays();
+            return;
+        }
+        gWasActive = NO;
+        @try { DIVTick(); } @catch (...) {}
+        DIVLog(@"[apply] mode=%ld zoom=%.2f corner=%.2f dim=%.2f trigger=%ld layer=%ld",
+               (long)DIVPrefNum(@"mode", 0), DIVPrefNum(@"zoom", 1.0), DIVPrefNum(@"corner", 1.0),
+               DIVPrefNum(@"dim", 0.0), (long)DIVPrefNum(@"trigger", 0), (long)DIVPrefNum(@"layer", 0));
+    });
+}
+
+static void DIVNotifyCB(CFNotificationCenterRef c, void *o, CFStringRef n, const void *ob, CFDictionaryRef i) {
+    DIVReapply();
+}
+
+%ctor {
+    {
+        Dl_info di; NSString *path = @"?";
+        if (dladdr((void *)&DIVTick, &di) && di.dli_fname) path = [NSString stringWithUTF8String:di.dli_fname];
+        DIVLog(@"ctor v" DIV_VER " dylib=%@", path);
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, DIVNotifyCB,
+                                    CFSTR(DIV_NOTIFY), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        static NSTimer *timer = nil;
+        if (timer && timer.valid) return;
+        timer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
+            @try { DIVTick(); } @catch (NSException *e) { DIVLog(@"[tick] %@", e.reason); }
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+        @try { DIVTick(); } @catch (...) {}
+    });
+}

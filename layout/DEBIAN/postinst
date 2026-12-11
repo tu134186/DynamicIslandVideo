@@ -1,0 +1,40 @@
+#!/bin/sh
+# 安装后处理：绝不删除任何 dylib（roothide 下 TweakInject 是符号链接，删 = 删真身）
+DL=/Library/MobileSubstrate/DynamicLibraries
+PATCH=/usr/lib/DynamicPatches/AutoPatches.dylib
+
+echo "[div] 安装后处理开始"
+
+ln -sf "$PATCH" "$DL/DIV.dylib.roothidepatch" 2>/dev/null
+chown mobile:wheel "$DL/DIV.dylib" 2>/dev/null
+chmod 644 "$DL/DIV.dylib" 2>/dev/null
+
+# 视频目录（插件和设置面板都以 mobile 身份读写）
+mkdir -p /var/mobile/Library/DIV/videos 2>/dev/null
+chown -R mobile:wheel /var/mobile/Library/DIV 2>/dev/null
+chmod 755 /var/mobile/Library/DIV 2>/dev/null
+chmod 755 /var/mobile/Library/DIV/videos 2>/dev/null
+
+mkdir -p /var/jb/usr/bin 2>/dev/null
+cat > /var/jb/usr/bin/div-check <<'CHK'
+#!/bin/sh
+echo "== 灵动岛视频 诊断 =="
+echo "-- dylib --"
+for d in /Library/MobileSubstrate/DynamicLibraries /var/jb/Library/MobileSubstrate/DynamicLibraries; do
+  [ -e "$d/DIV.dylib" ] && ls -l "$d/DIV.dylib"
+done
+echo "-- 内嵌版本 --"
+for d in /Library/MobileSubstrate/DynamicLibraries /var/jb/Library/MobileSubstrate/DynamicLibraries; do
+  [ -e "$d/DIV.dylib" ] && grep -a -o 'ctor v[0-9.]*' "$d/DIV.dylib" | tail -1
+done
+echo "-- 视频目录 --"
+ls -l /var/mobile/Library/DIV/videos 2>/dev/null || echo "目录不存在"
+echo "-- 运行日志 --"
+cp /var/mobile/Library/Preferences/com.minis.divprobe.plist /tmp/divlog.plist 2>/dev/null && \
+  plutil -convert xml1 /tmp/divlog.plist 2>/dev/null && sed -n '1,80p' /tmp/divlog.plist
+echo "-- 安装版本 --"
+dpkg -s com.minis.div 2>/dev/null | grep -E '^Version|^Status'
+CHK
+chmod 755 /var/jb/usr/bin/div-check 2>/dev/null
+
+exit 0
