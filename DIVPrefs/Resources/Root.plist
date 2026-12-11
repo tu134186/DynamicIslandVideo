@@ -210,16 +210,18 @@
 			<key>label</key>
 			<string>贴图层级</string>
 			<key>default</key>
-			<integer>0</integer>
+			<integer>2</integer>
 			<key>values</key>
 			<array>
 				<integer>0</integer>
+				<integer>2</integer>
 				<integer>1</integer>
 			</array>
 			<key>titles</key>
 			<array>
-				<string>最底层（保留系统内容）</string>
-				<string>最上层（一定看得见）</string>
+				<string>最底层（会被黑底盖住）</string>
+				<string>自动 · 压在黑底上（推荐）</string>
+				<string>最上层（会盖住图标）</string>
 			</array>
 		</dict>
 		<dict>
@@ -246,7 +248,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>版本 1.0.1 · 视频目录 /var/mobile/Library/DIV/videos</string>
+			<string>版本 1.0.2 · 视频目录 /var/mobile/Library/DIV/videos</string>
 		</dict>
 	</array>
 </dict>

@@ -125,6 +125,7 @@ static BOOL DIVCaptured(void) {
 @property (nonatomic, strong) id endObs;
 @property (nonatomic) BOOL holeMode;
 @property (nonatomic) CGFloat holeW;
+@property (nonatomic) CGFloat holeCenterX;
 @end
 
 @implementation DIVVideoView
@@ -189,10 +190,11 @@ static BOOL DIVCaptured(void) {
             [NSString stringWithFormat:@"[video] 播放 %@", path.lastPathComponent]);
 }
 
-- (void)divSetHole:(BOOL)on width:(CGFloat)w {
-    if (on == _holeMode && fabs(w - _holeW) < 0.5) return;
+- (void)divSetHole:(BOOL)on width:(CGFloat)w centerX:(CGFloat)cx {
+    if (on == _holeMode && fabs(w - _holeW) < 0.5 && fabs(cx - _holeCenterX) < 0.5) return;
     _holeMode = on;
     _holeW = w;
+    _holeCenterX = cx;
     [self setNeedsLayout];
 }
 
@@ -232,24 +234,35 @@ static BOOL DIVCaptured(void) {
     _pl.frame = CGRectMake((b.size.width - w) / 2.0, (b.size.height - h) / 2.0, w, h);
 
     if (_holeMode && b.size.width > 80) {
-        // 绕过硬件挖孔：视频整幅绘制，只在左右两块显示，中间挖孔带留空
+        // 绕过硬件挖孔：视频整幅绘制，只在挖孔左右两块显示，中间那条带留空
         CGFloat gap = _holeW > 4 ? _holeW : 38.0;
         if (gap > b.size.width - 30) gap = b.size.width - 30;
-        CGFloat gx = (b.size.width - gap) / 2.0;
-        CGFloat rr = MIN(b.size.height / 2.0, gx / 2.0);
+        CGFloat cx = _holeCenterX;
+        if (cx <= 4 || cx >= b.size.width - 4) cx = b.size.width / 2.0;
+        CGFloat leftEdge = MAX(0.0, cx - gap / 2.0);
+        CGFloat rightEdge = MIN(b.size.width, cx + gap / 2.0);
+        CGFloat hgt = b.size.height;
+
         UIBezierPath *path = [UIBezierPath bezierPath];
-        [path appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, gx, b.size.height)
-                                               byRoundingCorners:UIRectCornerTopLeft | UIRectCornerBottomLeft
-                                                     cornerRadii:CGSizeMake(rr, rr)]];
-        [path appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(b.size.width - gx, 0, gx, b.size.height)
-                                               byRoundingCorners:UIRectCornerTopRight | UIRectCornerBottomRight
-                                                     cornerRadii:CGSizeMake(rr, rr)]];
+        if (leftEdge > 2) {
+            CGFloat rrL = MIN(hgt / 2.0, leftEdge / 2.0);
+            [path appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, leftEdge, hgt)
+                                                   byRoundingCorners:UIRectCornerTopLeft | UIRectCornerBottomLeft
+                                                         cornerRadii:CGSizeMake(rrL, rrL)]];
+        }
+        if (b.size.width - rightEdge > 2) {
+            CGFloat rrR = MIN(hgt / 2.0, (b.size.width - rightEdge) / 2.0);
+            [path appendPath:[UIBezierPath bezierPathWithRoundedRect:
+                              CGRectMake(rightEdge, 0, b.size.width - rightEdge, hgt)
+                                                   byRoundingCorners:UIRectCornerTopRight | UIRectCornerBottomRight
+                                                         cornerRadii:CGSizeMake(rrR, rrR)]];
+        }
         CAShapeLayer *maskLayer = [CAShapeLayer layer];
         maskLayer.path = path.CGPath;
         maskLayer.fillColor = [UIColor whiteColor].CGColor;
         self.layer.mask = maskLayer;
         self.layer.cornerRadius = 0.0;
-        _pl.cornerRadius = rr;
+        _pl.cornerRadius = 0.0;
     } else {
         if (self.layer.mask) self.layer.mask = nil;
         _pl.cornerRadius = MIN(b.size.width, b.size.height) / 2.0 * cf;
@@ -361,37 +374,81 @@ static void DIVEnsureMap(void) {
                                             valueOptions:NSPointerFunctionsStrongMemory];
 }
 
+static UIView *DIVFindBackdrop(UIView *pill) {
+    UIView *best = nil;
+    CGFloat bestArea = 0;
+    CGRect pb = pill.bounds;
+    if (pb.size.width < 4 || pb.size.height < 4) return nil;
+    for (UIView *s in pill.subviews) {
+        if (s.tag == DIV_TAG) continue;
+        CGFloat w = s.frame.size.width, h = s.frame.size.height;
+        if (w < pb.size.width * 0.6 || h < pb.size.height * 0.6) continue;
+        BOOL dark = NO;
+        UIColor *c = s.backgroundColor;
+        if (c) {
+            CGFloat r = 1, g = 1, b = 1, a = 0;
+            if ([c getRed:&r green:&g blue:&b alpha:&a]) {
+                if (a > 0.35 && (r + g + b) / 3.0 < 0.3) dark = YES;
+            }
+        }
+        if (!dark && ![s isKindOfClass:NSClassFromString(@"UIVisualEffectView")]) continue;
+        CGFloat area = w * h;
+        if (area > bestArea) { bestArea = area; best = s; }
+    }
+    return best;
+}
+
 static void DIVAttach(UIView *pill) {
     if (!pill) return;
     DIVEnsureMap();
 
+    NSInteger layerMode = (NSInteger)DIVPrefNum(@"layer", 2.0);
+    UIView *backdrop = (layerMode == 2) ? DIVFindBackdrop(pill) : nil;
+    NSInteger insertIndex = 0;
+    if (backdrop) {
+        NSInteger bi = (NSInteger)[pill.subviews indexOfObject:backdrop];
+        if (bi >= 0) insertIndex = bi + 1;
+    }
+
     DIVVideoView *v = [gMap objectForKey:pill];
     if (!v) {
         v = [[DIVVideoView alloc] initWithFrame:pill.bounds];
-        BOOL top = DIVPrefNum(@"layer", 0.0) >= 1.0;
-        if (top || pill.subviews.count == 0) {
+        if (layerMode == 1) {
             [pill addSubview:v];
         } else {
-            [pill insertSubview:v atIndex:0];
+            [pill insertSubview:v atIndex:insertIndex];
         }
         [gMap setObject:v forKey:pill];
         DIVOnce([NSString stringWithFormat:@"attach-%p", pill],
-                [NSString stringWithFormat:@"[attach] %@ %.0fx%.0f top=%d 子视图%@",
-                 NSStringFromClass(pill.class),
+                [NSString stringWithFormat:@"[attach] layer=%ld bg=%@ idx=%ld %@ %.0fx%.0f 子视图%@",
+                 (long)layerMode,
+                 backdrop ? NSStringFromClass(backdrop.class) : @"nil",
+                 (long)insertIndex, NSStringFromClass(pill.class),
                  CGRectGetWidth(pill.bounds), CGRectGetHeight(pill.bounds),
-                 (int)top, DIVDumpTree(pill, 3)]);
+                 DIVDumpTree(pill, 4)]);
     } else if (v.superview != pill) {
         [v removeFromSuperview];
-        [pill addSubview:v];
+        [pill insertSubview:v atIndex:insertIndex];
     }
+
+    CGRect vr = pill.bounds;
+    if (backdrop) {
+        CGRect r2 = [backdrop convertRect:backdrop.bounds toView:pill];
+        if (r2.size.width > 8 && r2.size.height > 6) vr = r2;
+    }
+
+    CGFloat screenW = pill.window ? pill.window.bounds.size.width : vr.size.width;
+    CGPoint po = pill.window ? [pill convertPoint:CGPointZero toView:pill.window] : CGPointZero;
+    CGFloat centerInViewX = screenW / 2.0 - po.x - vr.origin.x;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     v.hidden = NO;
-    v.frame = pill.bounds;
+    v.frame = vr;
     [CATransaction commit];
-    BOOL hole = (DIVPrefNum(@"canvas", 0.0) >= 1.0) && CGRectGetWidth(pill.bounds) > 90;
-    [v divSetHole:hole width:(CGFloat)DIVPrefNum(@"holeW", 38.0)];
+
+    BOOL hole = (DIVPrefNum(@"canvas", 1.0) >= 1.0) && CGRectGetWidth(vr) > 90;
+    [v divSetHole:hole width:(CGFloat)DIVPrefNum(@"holeW", 38.0) centerX:centerInViewX];
     [v setNeedsLayout];
     [v divLoad:DIVCurrentVideoPath()];
 }
