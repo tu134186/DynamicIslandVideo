@@ -235,6 +235,25 @@ static NSString *DIVHumanSize(NSString *name) {
     return v;
 }
 
+static id DIVProbeObj(NSString *key) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("com.minis.divprobe"));
+    return v ? (__bridge_transfer id)v : nil;
+}
+
+- (void)checkStatus {
+    NSString *ver = DIVProbeObj(@"ver");
+    NSString *beat = DIVProbeObj(@"beat");
+    NSString *dump = DIVProbeObj(@"dump");
+    if (!ver.length && !beat.length) {
+        [self alert:@"插件没有在运行。\n\n1) 装完后必须 killall -9 SpringBoard 一次\n2) 若已重启还是没有，说明 dylib 没被注入，把这条结果发我"];
+        return;
+    }
+    NSString *tail = dump.length > 1200 ? [dump substringFromIndex:dump.length - 1200] : (dump ?: @"");
+    NSString *msg = [NSString stringWithFormat:@"运行版本：%@\n最近心跳：%@\n\n最近日志：\n%@",
+                     ver ?: @"?", beat ?: @"?", tail];
+    [self alert:msg];
+}
+
 - (void)reloadVideos {
     DIVPost();
     _specifiers = nil;

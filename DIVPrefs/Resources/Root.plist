@@ -130,13 +130,45 @@
 			<key>label</key>
 			<string>挖孔带宽</string>
 			<key>default</key>
-			<real>38.0</real>
+			<real>30.0</real>
 			<key>min</key>
 			<real>24.0</real>
 			<key>max</key>
 			<real>64.0</real>
 			<key>step</key>
 			<real>0.5</real>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSStaticTextCell</string>
+			<key>key</key>
+			<string>padX</string>
+			<key>label</key>
+			<string>左右外扩</string>
+			<key>default</key>
+			<real>0.0</real>
+			<key>min</key>
+			<real>0.0</real>
+			<key>max</key>
+			<real>80.0</real>
+			<key>step</key>
+			<real>1.0</real>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSStaticTextCell</string>
+			<key>key</key>
+			<string>padY</string>
+			<key>label</key>
+			<string>上下外扩</string>
+			<key>default</key>
+			<real>0.0</real>
+			<key>min</key>
+			<real>0.0</real>
+			<key>max</key>
+			<real>40.0</real>
+			<key>step</key>
+			<real>1.0</real>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -232,6 +264,14 @@
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
+			<string>检测运行状态</string>
+			<key>action</key>
+			<string>checkStatus</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
 			<string>重新加载视频</string>
 			<key>action</key>
 			<string>reloadVideos</string>
@@ -248,7 +288,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>版本 1.0.2 · 视频目录 /var/mobile/Library/DIV/videos</string>
+			<string>版本 1.0.3 · 视频目录 /var/mobile/Library/DIV/videos</string>
 		</dict>
 	</array>
 </dict>

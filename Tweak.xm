@@ -21,12 +21,22 @@ static NSMutableSet *gSeen = nil;
 
 static NSString *DIVLogPath(void) { return @"/var/mobile/Library/DIV/div.log"; }
 
+// SpringBoard 有沙盒：普通文件路径会被拒，偏好域是放行的（KZSA 已验证）
 static void DIVFlush(void) {
     if (!gLog) return;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    [fm createDirectoryAtPath:@"/var/mobile/Library/DIV" withIntermediateDirectories:YES attributes:nil error:nil];
-    [[gLog copy] writeToFile:DIVLogPath() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSString *dump = [[gLog copy] length] > 40000 ? [[gLog copy] substringFromIndex:[gLog length] - 40000] : [gLog copy];
+    CFPreferencesSetAppValue(CFSTR("dump"), (__bridge CFStringRef)dump, CFSTR(DIV_PROBE));
+    CFPreferencesSetAppValue(CFSTR("ver"), (__bridge CFStringRef)[NSString stringWithUTF8String:DIV_VER], CFSTR(DIV_PROBE));
+    CFPreferencesAppSynchronize(CFSTR(DIV_PROBE));
+
+    // 顺手也写一份文件（沙盒拦了就拦了，不影响上面那条）
+    @try {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        [fm createDirectoryAtPath:@"/var/mobile/Library/DIV" withIntermediateDirectories:YES attributes:nil error:nil];
+        [dump writeToFile:DIVLogPath() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    } @catch (...) {}
 }
+
 static void DIVLog(NSString *fmt, ...) {
     if (!gLog) gLog = [NSMutableString string];
     va_list ap; va_start(ap, fmt);
@@ -467,6 +477,13 @@ static void DIVAttach(UIView *pill) {
         if (r2.size.width > 8 && r2.size.height > 6) vr = r2;
     }
 
+    // 画面外扩：比硬件岛画得更大（系统不裁剪祖先，KZSA 已验证）
+    CGFloat padX = DIVPrefNum(@"padX", 0.0);
+    CGFloat padY = DIVPrefNum(@"padY", 0.0);
+    if (padX < 0) padX = 0; if (padX > 80) padX = 80;
+    if (padY < 0) padY = 0; if (padY > 40) padY = 40;
+    if (padX > 0 || padY > 0) vr = CGRectInset(vr, -padX, -padY);
+
     CGFloat screenW = pill.window ? pill.window.bounds.size.width : vr.size.width;
     CGPoint po = pill.window ? [pill convertPoint:CGPointZero toView:pill.window] : CGPointZero;
     CGFloat centerInViewX = screenW / 2.0 - po.x - vr.origin.x;
@@ -478,7 +495,7 @@ static void DIVAttach(UIView *pill) {
     [CATransaction commit];
 
     BOOL hole = (DIVPrefNum(@"canvas", 1.0) >= 1.0) && CGRectGetWidth(vr) > 90;
-    [v divSetHole:hole width:(CGFloat)DIVPrefNum(@"holeW", 38.0) centerX:centerInViewX];
+    [v divSetHole:hole width:(CGFloat)DIVPrefNum(@"holeW", 30.0) centerX:centerInViewX];
     [v setNeedsLayout];
     [v divLoad:DIVCurrentVideoPath()];
 }
@@ -520,6 +537,18 @@ static void DIVSweepStrays(void) {
 static BOOL gWasActive = NO;
 
 static void DIVTick(void) {
+    static double lastBeat = 0;
+    double nowBeat = CACurrentMediaTime();
+    if (nowBeat - lastBeat > 2.0) {
+        lastBeat = nowBeat;
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"HH:mm:ss";
+        NSString *stamp = [df stringFromDate:[NSDate date]];
+        CFPreferencesSetAppValue(CFSTR("beat"), (__bridge CFStringRef)stamp, CFSTR(DIV_PROBE));
+        CFPreferencesSetAppValue(CFSTR("ver"), (__bridge CFStringRef)[NSString stringWithUTF8String:DIV_VER], CFSTR(DIV_PROBE));
+        CFPreferencesAppSynchronize(CFSTR(DIV_PROBE));
+    }
+
     BOOL on = DIVPrefBool(@"enabled", YES);
     if (!on) {
         if (gWasActive || (gMap && gMap.count)) {
