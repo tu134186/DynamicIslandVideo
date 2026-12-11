@@ -7,7 +7,7 @@
 #import <dlfcn.h>
 #import <stdarg.h>
 
-#define DIV_VER "1.0.9"
+#define DIV_VER "1.0.10"
 #define DIV_PREF  "com.minis.div"
 #define DIV_PROBE "com.minis.divprobe"
 #define DIV_NOTIFY "com.minis.div.changed"
@@ -475,6 +475,14 @@ static void DIVAttach(UIView *pill) {
     DIVEnsureMap();
 
     NSInteger layerMode = (NSInteger)DIVPrefNum(@"layer", 3.0);
+    static BOOL migrated = NO;
+    if (!migrated && layerMode == 2) {
+        layerMode = 3;              // 2 是旧默认值，自动升到「覆盖整岛」
+        migrated = YES;
+        CFPreferencesSetAppValue(CFSTR("layer"), (__bridge CFPropertyListRef)@(3), CFSTR(DIV_PREF));
+        CFPreferencesAppSynchronize(CFSTR(DIV_PREF));
+        DIVLog(@"[migrate] layer 2 -> 3（覆盖整岛）");
+    }
     UIView *host = pill;
     UIView *backdrop = nil;
     NSInteger insertIndex = 0;
@@ -526,8 +534,8 @@ static void DIVAttach(UIView *pill) {
     }
 
     // 画面外扩：比硬件岛画得更大（系统不裁剪祖先，KZSA 已验证）
-    CGFloat padX = DIVPrefNum(@"padX", 0.0);
-    CGFloat padY = DIVPrefNum(@"padY", 0.0);
+    CGFloat padX = DIVPrefNum(@"padX", 24.0);
+    CGFloat padY = DIVPrefNum(@"padY", 8.0);
     if (padX < 0) padX = 0; if (padX > 80) padX = 80;
     if (padY < 0) padY = 0; if (padY > 40) padY = 40;
     if (padX > 0 || padY > 0) vr = CGRectInset(vr, -padX, -padY);

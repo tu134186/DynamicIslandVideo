@@ -6,8 +6,8 @@
 	<key>CFBundleName</key><string>DIVPrefs</string>
 	<key>CFBundleExecutable</key><string>DIVPrefs</string>
 	<key>CFBundlePackageType</key><string>BNDL</string>
-	<key>CFBundleShortVersionString</key><string>1.0.9</string>
-	<key>CFBundleVersion</key><string>1.0.9</string>
+	<key>CFBundleShortVersionString</key><string>1.0.10</string>
+	<key>CFBundleVersion</key><string>1.0.10</string>
 	<key>NSPrincipalClass</key><string>DIVRootListController</string>
 	<key>NSPhotoLibraryUsageDescription</key><string>选择一个视频作为灵动岛背景</string>
 </dict>
