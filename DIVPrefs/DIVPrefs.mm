@@ -261,6 +261,42 @@ static id DIVProbeObj(NSString *key) {
     [self alert:@"已选用测试图案。\n\n前 2 秒纯白（看孔的位置和大小），后 4 秒网格+十字（看画面有没有被拉歪、孔盖住多少）。\n\n录屏发我。"];
 }
 
+@interface DIVLogViewController : UIViewController
+@property (nonatomic, copy) NSString *logText;
+@end
+
+@implementation DIVLogViewController {
+    UITextView *_tv;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"运行日志";
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    _tv = [[UITextView alloc] initWithFrame:self.view.bounds];
+    _tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _tv.editable = NO;
+    _tv.alwaysBounceVertical = YES;
+    _tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _tv.text = self.logText ?: @"";
+    [self.view addSubview:_tv];
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"复制全部"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(copyAll)];
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(closeMe)];
+}
+- (void)copyAll {
+    [UIPasteboard generalPasteboard].string = _tv.text ?: @"";
+    self.title = @"已复制";
+}
+- (void)closeMe { [self dismissViewControllerAnimated:YES completion:nil]; }
+@end
+
 - (void)checkStatus {
     NSString *ver = DIVProbeObj(@"ver");
     NSString *beat = DIVProbeObj(@"beat");
@@ -269,10 +305,14 @@ static id DIVProbeObj(NSString *key) {
         [self alert:@"插件没有在运行。\n\n1) 装完后必须 killall -9 SpringBoard 一次\n2) 若已重启还是没有，说明 dylib 没被注入，把这条结果发我"];
         return;
     }
-    NSString *tail = dump.length > 1200 ? [dump substringFromIndex:dump.length - 1200] : (dump ?: @"");
-    NSString *msg = [NSString stringWithFormat:@"运行版本：%@\n最近心跳：%@\n\n最近日志：\n%@",
-                     ver ?: @"?", beat ?: @"?", tail];
-    [self alert:msg];
+    NSString *tree = DIVProbeObj(@"tree");
+    NSString *full = [NSString stringWithFormat:@"运行版本：%@\n最近心跳：%@\n模式/缩放：%@\n\n===== 视图树 =====\n%@\n\n===== 日志 =====\n%@",
+                      ver ?: @"?", beat ?: @"?", DIVPrefStr(@"mode") ?: @"0", tree ?: @"(无)", dump ?: @"(无)"];
+
+    DIVLogViewController *vc = [[DIVLogViewController alloc] init];
+    vc.logText = full;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)reloadVideos {

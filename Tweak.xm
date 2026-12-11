@@ -7,7 +7,7 @@
 #import <dlfcn.h>
 #import <stdarg.h>
 
-#define DIV_VER "1.0.7"
+#define DIV_VER "1.0.8"
 #define DIV_PREF  "com.minis.div"
 #define DIV_PROBE "com.minis.divprobe"
 #define DIV_NOTIFY "com.minis.div.changed"
@@ -354,6 +354,26 @@ static UIView *DIVBestPill(NSArray<UIView *> *pills, NSInteger mode) {
     return best;
 }
 
+static NSString *DIVNeighbors(UIView *v, NSInteger depth) {
+    NSMutableString *s = [NSMutableString string];
+    UIView *cur = v;
+    NSInteger i = 0;
+    while (cur && i++ < depth) {
+        UIView *p = cur.superview;
+        if (!p) break;
+        [s appendFormat:@"\n[L%ld] 父=%@ %.0fx%.0f 子视图%lu个",
+         (long)i, NSStringFromClass(p.class),
+         CGRectGetWidth(p.bounds), CGRectGetHeight(p.bounds), (unsigned long)p.subviews.count];
+        for (UIView *sib in p.subviews) {
+            [s appendFormat:@"\n  %@ %@ %.0fx%.0f a=%.2f",
+             (sib == cur ? @">>" : @"  "), NSStringFromClass(sib.class),
+             CGRectGetWidth(sib.bounds), CGRectGetHeight(sib.bounds), sib.alpha];
+        }
+        cur = p;
+    }
+    return s;
+}
+
 static NSString *DIVParentChain(UIView *v) {
     NSMutableString *s = [NSMutableString string];
     UIView *cur = v.superview;
@@ -513,6 +533,18 @@ static void DIVAttach(UIView *pill) {
     v.hidden = NO;
     v.frame = vr;
     [CATransaction commit];
+
+    static UIView *lastLoggedHost = nil;
+    if (lastLoggedHost != host) {
+        lastLoggedHost = host;
+        NSMutableString *tree = [NSMutableString string];
+        [tree appendFormat:@"host=%@ %.0fx%.0f", NSStringFromClass(host.class),
+         CGRectGetWidth(host.bounds), CGRectGetHeight(host.bounds)];
+        [tree appendString:DIVDumpTree(pill, 6)];
+        [tree appendString:DIVNeighbors(pill, 4)];
+        CFPreferencesSetAppValue(CFSTR("tree"), (__bridge CFStringRef)[tree copy], CFSTR(DIV_PROBE));
+        CFPreferencesAppSynchronize(CFSTR(DIV_PROBE));
+    }
 
     DIVHideCurtains(pill);
 
