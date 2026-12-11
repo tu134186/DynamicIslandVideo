@@ -261,42 +261,6 @@ static id DIVProbeObj(NSString *key) {
     [self alert:@"已选用测试图案。\n\n前 2 秒纯白（看孔的位置和大小），后 4 秒网格+十字（看画面有没有被拉歪、孔盖住多少）。\n\n录屏发我。"];
 }
 
-@interface DIVLogViewController : UIViewController
-@property (nonatomic, copy) NSString *logText;
-@end
-
-@implementation DIVLogViewController {
-    UITextView *_tv;
-}
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"运行日志";
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
-    _tv = [[UITextView alloc] initWithFrame:self.view.bounds];
-    _tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    _tv.editable = NO;
-    _tv.alwaysBounceVertical = YES;
-    _tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
-    _tv.text = self.logText ?: @"";
-    [self.view addSubview:_tv];
-    self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"复制全部"
-                                         style:UIBarButtonItemStylePlain
-                                        target:self
-                                        action:@selector(copyAll)];
-    self.navigationItem.leftBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"关闭"
-                                         style:UIBarButtonItemStylePlain
-                                        target:self
-                                        action:@selector(closeMe)];
-}
-- (void)copyAll {
-    [UIPasteboard generalPasteboard].string = _tv.text ?: @"";
-    self.title = @"已复制";
-}
-- (void)closeMe { [self dismissViewControllerAnimated:YES completion:nil]; }
-@end
-
 - (void)checkStatus {
     NSString *ver = DIVProbeObj(@"ver");
     NSString *beat = DIVProbeObj(@"beat");
@@ -639,4 +603,40 @@ static id DIVProbeObj(NSString *key) {
     [self reloadSpecifiers];
 }
 
+@end
+
+@interface DIVLogViewController : UIViewController
+@property (nonatomic, copy) NSString *logText;
+@end
+
+@implementation DIVLogViewController {
+    UITextView *_tv;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"运行日志";
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    _tv = [[UITextView alloc] initWithFrame:self.view.bounds];
+    _tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _tv.editable = NO;
+    _tv.alwaysBounceVertical = YES;
+    _tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _tv.text = self.logText ?: @"";
+    [self.view addSubview:_tv];
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"复制全部"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(copyAll)];
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(closeMe)];
+}
+- (void)copyAll {
+    [UIPasteboard generalPasteboard].string = _tv.text ?: @"";
+    self.title = @"已复制";
+}
+- (void)closeMe { [self dismissViewControllerAnimated:YES completion:nil]; }
 @end
