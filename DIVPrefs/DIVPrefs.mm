@@ -240,6 +240,27 @@ static id DIVProbeObj(NSString *key) {
     return v ? (__bridge_transfer id)v : nil;
 }
 
+- (void)importTestPattern {
+    NSString *name = @"测试图案-白底网格.mp4";
+    NSString *dst = [DIV_DIR stringByAppendingPathComponent:name];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:DIV_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![fm fileExistsAtPath:dst]) {
+        NSString *src = [[NSBundle bundleForClass:self.class] pathForResource:@"test" ofType:@"mp4"];
+        if (!src) { [self alert:@"测试视频没打进包里，请告诉我"]; return; }
+        NSError *err = nil;
+        if (![fm copyItemAtPath:src toPath:dst error:&err]) {
+            [self alert:[NSString stringWithFormat:@"拷贝失败：%@", err.localizedDescription ?: @""]];
+            return;
+        }
+    }
+    DIVPrefSet(@"videoFile", name);
+    DIVPost();
+    _specifiers = nil;
+    [self reloadSpecifiers];
+    [self alert:@"已选用测试图案。\n\n前 2 秒纯白（看孔的位置和大小），后 4 秒网格+十字（看画面有没有被拉歪、孔盖住多少）。\n\n录屏发我。"];
+}
+
 - (void)checkStatus {
     NSString *ver = DIVProbeObj(@"ver");
     NSString *beat = DIVProbeObj(@"beat");
