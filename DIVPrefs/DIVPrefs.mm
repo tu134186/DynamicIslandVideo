@@ -172,6 +172,10 @@ static NSString *DIVHumanSize(NSString *name) {
 
 #pragma mark - 根控制器
 
+@interface DIVLogViewController : UIViewController
+@property (nonatomic, copy) NSString *logText;
+@end
+
 @interface DIVRootListController : PSListController
 @end
 
@@ -603,10 +607,6 @@ static id DIVProbeObj(NSString *key) {
     [self reloadSpecifiers];
 }
 
-@end
-
-@interface DIVLogViewController : UIViewController
-@property (nonatomic, copy) NSString *logText;
 @end
 
 @implementation DIVLogViewController {
