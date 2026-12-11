@@ -448,6 +448,8 @@ static UIView *DIVFindContentHost(UIView *pill) {
     return nil;
 }
 
+static void DIVHideCurtains(UIView *host);
+
 static void DIVAttach(UIView *pill) {
     if (!pill) return;
     DIVEnsureMap();
