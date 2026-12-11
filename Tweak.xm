@@ -7,7 +7,7 @@
 #import <dlfcn.h>
 #import <stdarg.h>
 
-#define DIV_VER "1.0.8"
+#define DIV_VER "1.0.9"
 #define DIV_PREF  "com.minis.div"
 #define DIV_PROBE "com.minis.divprobe"
 #define DIV_NOTIFY "com.minis.div.changed"
@@ -474,11 +474,14 @@ static void DIVAttach(UIView *pill) {
     if (!pill) return;
     DIVEnsureMap();
 
-    NSInteger layerMode = (NSInteger)DIVPrefNum(@"layer", 2.0);
+    NSInteger layerMode = (NSInteger)DIVPrefNum(@"layer", 3.0);
     UIView *host = pill;
     UIView *backdrop = nil;
     NSInteger insertIndex = 0;
-    if (layerMode == 2) {
+    if (layerMode == 3) {
+        UIView *par = pill.superview;
+        if (par) host = par;
+    } else if (layerMode == 2) {
         UIView *contentHost = DIVFindContentHost(pill);
         if (contentHost && contentHost.bounds.size.width > 20 && contentHost.bounds.size.height > 12) {
             host = contentHost;      // 插到内容层最底下：黑底之上、图标之下
@@ -497,6 +500,8 @@ static void DIVAttach(UIView *pill) {
         if (layerMode == 1) {
             [pill addSubview:v];
             host = pill;
+        } else if (layerMode == 3) {
+            [host addSubview:v];
         } else {
             [host insertSubview:v atIndex:insertIndex];
         }
@@ -510,12 +515,15 @@ static void DIVAttach(UIView *pill) {
                  [NSString stringWithFormat:@"%@%@", DIVDumpTree(pill, 4), DIVParentChain(pill)]]);
     } else if (v.superview != host) {
         [v removeFromSuperview];
-        [host insertSubview:v atIndex:(layerMode == 1 ? host.subviews.count : insertIndex)];
+        [host insertSubview:v atIndex:(layerMode >= 1 ? host.subviews.count : insertIndex)];
         DIVOnce([NSString stringWithFormat:@"move-%p", pill],
                 [NSString stringWithFormat:@"[relayer] 视频挪到 %@", NSStringFromClass(host.class)]);
     }
 
     CGRect vr = host.bounds;
+    if (layerMode == 3 && host != pill) {
+        vr = [pill convertRect:pill.bounds toView:host];
+    }
 
     // 画面外扩：比硬件岛画得更大（系统不裁剪祖先，KZSA 已验证）
     CGFloat padX = DIVPrefNum(@"padX", 0.0);
@@ -544,6 +552,10 @@ static void DIVAttach(UIView *pill) {
         [tree appendString:DIVNeighbors(pill, 4)];
         CFPreferencesSetAppValue(CFSTR("tree"), (__bridge CFStringRef)[tree copy], CFSTR(DIV_PROBE));
         CFPreferencesAppSynchronize(CFSTR(DIV_PROBE));
+    }
+
+    if (layerMode == 3 && host == v.superview && host.subviews.lastObject != v) {
+        [host bringSubviewToFront:v];
     }
 
     DIVHideCurtains(pill);
