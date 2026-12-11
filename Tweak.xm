@@ -7,7 +7,7 @@
 #import <dlfcn.h>
 #import <stdarg.h>
 
-#define DIV_VER "1.0.6"
+#define DIV_VER "1.0.7"
 #define DIV_PREF  "com.minis.div"
 #define DIV_PROBE "com.minis.divprobe"
 #define DIV_NOTIFY "com.minis.div.changed"
@@ -384,24 +384,25 @@ static UIView *DIVWidenToIsland(UIView *v) {
     return best;
 }
 
+static void DIVDumpWalk(UIView *v, NSInteger d, NSInteger maxD, NSMutableString *out) {
+    if (!v || d > maxD) return;
+    NSMutableString *ind = [NSMutableString string];
+    for (NSInteger i = 0; i < d; i++) [ind appendString:@"  "];
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    UIColor *c = v.backgroundColor;
+    NSString *col = @"-";
+    if (c && [c getRed:&r green:&g blue:&b alpha:&a]) {
+        col = [NSString stringWithFormat:@"%.2f,%.2f,%.2f,%.2f", r, g, b, a];
+    }
+    [out appendFormat:@"\n%@%@ %.0fx%.0f a=%.2f hid=%d bg=%@",
+     ind, NSStringFromClass(v.class), CGRectGetWidth(v.frame), CGRectGetHeight(v.frame),
+     v.alpha, (int)v.hidden, col];
+    for (UIView *sub in v.subviews) DIVDumpWalk(sub, d + 1, maxD, out);
+}
+
 static NSString *DIVDumpTree(UIView *root, NSInteger maxDepth) {
     NSMutableString *s = [NSMutableString string];
-    NSMutableArray *layer = [NSMutableArray arrayWithObject:root];
-    NSInteger depth = 0;
-    while (layer.count && depth < maxDepth) {
-        NSMutableArray *next = [NSMutableArray array];
-        for (UIView *v in layer) {
-            [s appendFormat:@"\n%@%@ %.0fx%.0f op=%.2f cl=%@",
-             depth == 0 ? @"" : @"└ ",
-             NSStringFromClass(v.class),
-             CGRectGetWidth(v.bounds), CGRectGetHeight(v.bounds),
-             v.alpha, v.isOpaque ? @"Y" : @"N"];
-            for (UIView *c in v.subviews) [next addObject:c];
-        }
-        [s appendString:@"\n"];
-        layer = next;
-        depth++;
-    }
+    DIVDumpWalk(root, 0, maxDepth, s);
     return s;
 }
 
@@ -511,13 +512,53 @@ static void DIVAttach(UIView *pill) {
     v.frame = vr;
     [CATransaction commit];
 
+    DIVHideCurtains(pill);
+
     BOOL hole = (DIVPrefNum(@"canvas", 1.0) >= 1.0) && CGRectGetWidth(vr) > 90;
     [v divSetHole:hole width:(CGFloat)DIVPrefNum(@"holeW", 30.0) centerX:centerInViewX];
     [v setNeedsLayout];
     [v divLoad:DIVCurrentVideoPath()];
 }
 
+// 系统黑幕（苹果叫 Magicians Curtain）是它把岛画黑的，把它藏掉视频才露得出来
+static NSMapTable *gCurtains = nil;
+
+static void DIVHideCurtains(UIView *host) {
+    if (!DIVPrefBool(@"hideCurtain", YES)) return;
+    if (!gCurtains) gCurtains = [NSMapTable weakToStrongObjectsMapTable];
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:host];
+    NSInteger guard = 0;
+    while (stack.count && guard++ < 300) {
+        UIView *v = [stack lastObject];
+        [stack removeLastObject];
+        NSString *cn = NSStringFromClass(v.class);
+        BOOL isCurtain = ([cn rangeOfString:@"Curtain"].location != NSNotFound) ||
+                         ([cn rangeOfString:@"GainMap"].location != NSNotFound);
+        if (isCurtain) {
+            if (![gCurtains objectForKey:v]) {
+                [gCurtains setObject:@(v.alpha) forKey:v];
+                DIVOnce([NSString stringWithFormat:@"curtain-%p", v],
+                        [NSString stringWithFormat:@"[curtain] %@ %.0fx%.0f alpha=%.2f -> 隐藏",
+                         cn, CGRectGetWidth(v.frame), CGRectGetHeight(v.frame), v.alpha]);
+            }
+            v.alpha = 0.0;
+        }
+        for (UIView *sub in v.subviews) [stack addObject:sub];
+    }
+}
+
+static void DIVRestoreCurtains(void) {
+    if (!gCurtains) return;
+    for (id k in [[gCurtains keyEnumerator] allObjects]) {
+        UIView *v = k;
+        NSNumber *saved = [gCurtains objectForKey:k];
+        if (v && saved) v.alpha = saved.doubleValue;
+    }
+    [gCurtains removeAllObjects];
+}
+
 static void DIVDetachAll(void) {
+    DIVRestoreCurtains();
     if (!gMap) return;
     for (id key in [[gMap keyEnumerator] allObjects]) {
         DIVVideoView *v = [gMap objectForKey:key];

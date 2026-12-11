@@ -270,6 +270,16 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>key</key>
+			<string>hideCurtain</string>
+			<key>label</key>
+			<string>隐藏系统黑幕（推荐开）</string>
+			<key>default</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>检测运行状态</string>
@@ -296,7 +306,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>版本 1.0.6 · 视频目录 /var/mobile/Library/DIV/videos</string>
+			<string>版本 1.0.7 · 视频目录 /var/mobile/Library/DIV/videos</string>
 		</dict>
 	</array>
 </dict>
